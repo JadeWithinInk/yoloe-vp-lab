@@ -8,6 +8,7 @@ dependencies = [
     "ultralytics>=8.3.200",
     "opencv-python>=4.8",
     "numpy",
+    "pyyaml",
     "clip @ git+https://github.com/ultralytics/CLIP.git",
 ]
 

@@ -18,20 +18,53 @@ def box_iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
 
 
-def mask_iou(pm: np.ndarray, gm: np.ndarray, pb: np.ndarray, gb: np.ndarray) -> np.ndarray:
+@dataclass
+class SparseMask:
+    x0: int
+    y0: int
+    m: np.ndarray
+
+    @property
+    def area(self) -> int:
+        return int(self.m.sum())
+
+    @classmethod
+    def from_dense(cls, dense: np.ndarray) -> "SparseMask":
+        ys, xs = np.nonzero(dense)
+        if len(ys) == 0:
+            return cls(0, 0, np.zeros((0, 0), bool))
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        return cls(int(x0), int(y0), dense[y0:y1, x0:x1].astype(bool))
+
+    @classmethod
+    def from_polygon(cls, poly_px: np.ndarray, h: int, w: int) -> "SparseMask":
+        pts = np.round(poly_px).astype(np.int32)
+        x0, y0 = np.clip(pts.min(0), 0, [w, h])
+        x1, y1 = np.clip(pts.max(0) + 1, 0, [w, h])
+        crop = np.zeros((max(y1 - y0, 0), max(x1 - x0, 0)), np.uint8)
+        if crop.size:
+            cv2.fillPoly(crop, [pts - [x0, y0]], 1)
+        return cls(int(x0), int(y0), crop.astype(bool))
+
+
+def sparse_iou(a: SparseMask, b: SparseMask) -> float:
+    ah, aw = a.m.shape
+    bh, bw = b.m.shape
+    x0, y0 = max(a.x0, b.x0), max(a.y0, b.y0)
+    x1, y1 = min(a.x0 + aw, b.x0 + bw), min(a.y0 + ah, b.y0 + bh)
+    inter = 0
+    if x1 > x0 and y1 > y0:
+        inter = int(np.logical_and(a.m[y0 - a.y0:y1 - a.y0, x0 - a.x0:x1 - a.x0],
+                                   b.m[y0 - b.y0:y1 - b.y0, x0 - b.x0:x1 - b.x0]).sum())
+    union = a.area + b.area - inter
+    return inter / union if union else 0.0
+
+
+def mask_iou(pm: list[SparseMask], gm: list[SparseMask]) -> np.ndarray:
     out = np.zeros((len(pm), len(gm)), dtype=np.float32)
-    if len(pm) == 0 or len(gm) == 0:
-        return out
-    h, w = pm.shape[1:]
-    for i, j in zip(*np.nonzero(box_iou(pb, gb) > 0)):
-        x0 = int(max(min(pb[i, 0], gb[j, 0]), 0))
-        y0 = int(max(min(pb[i, 1], gb[j, 1]), 0))
-        x1 = int(min(np.ceil(max(pb[i, 2], gb[j, 2])), w))
-        y1 = int(min(np.ceil(max(pb[i, 3], gb[j, 3])), h))
-        a, b = pm[i, y0:y1, x0:x1], gm[j, y0:y1, x0:x1]
-        union = np.logical_or(a, b).sum()
-        if union:
-            out[i, j] = np.logical_and(a, b).sum() / union
+    for i, a in enumerate(pm):
+        for j, b in enumerate(gm):
+            out[i, j] = sparse_iou(a, b)
     return out
 
 
@@ -45,11 +78,8 @@ class Labels:
     def has_masks(self) -> bool:
         return len(self.polygons) > 0 and all(p is not None for p in self.polygons)
 
-    def masks(self, h: int, w: int) -> np.ndarray:
-        out = np.zeros((len(self.polygons), h, w), dtype=np.uint8)
-        for k, p in enumerate(self.polygons):
-            cv2.fillPoly(out[k], [np.round(p).astype(np.int32)], 1)
-        return out.astype(bool)
+    def masks(self, h: int, w: int) -> list[SparseMask]:
+        return [SparseMask.from_polygon(p, h, w) for p in self.polygons]
 
 
 def load_labels(txt: Path, w: int, h: int) -> Labels:
@@ -134,26 +164,28 @@ class Evaluator:
     stats: list[ClassStat] = field(default_factory=list)
     mask_stats: list[ClassStat] = field(default_factory=list)
     mask_images: int = 0
+    gt_out_of_range: int = 0
 
     def __post_init__(self):
         self.stats = [ClassStat() for _ in range(self.num_classes)]
         self.mask_stats = [ClassStat() for _ in range(self.num_classes)]
 
-    def update(self, pred_boxes, pred_cls, pred_conf, gt_boxes, gt_cls, pred_masks=None, gt_masks=None) -> None:
-        order = np.argsort(-np.asarray(pred_conf))
+    def update(self, pred_boxes, pred_cls, pred_conf, gt_boxes, gt_cls,
+               pred_masks: list[SparseMask] | None = None, gt_masks: list[SparseMask] | None = None) -> None:
+        order = np.argsort(-np.asarray(pred_conf), kind="stable")
         pred_boxes = np.asarray(pred_boxes).reshape(-1, 4)[order]
         pred_cls = np.asarray(pred_cls)[order]
         gt_boxes, gt_cls = np.asarray(gt_boxes).reshape(-1, 4), np.asarray(gt_cls)
+        self.gt_out_of_range += int(((gt_cls < 0) | (gt_cls >= self.num_classes)).sum())
         use_mask = pred_masks is not None and gt_masks is not None
         if use_mask:
-            pred_masks = np.asarray(pred_masks)[order]
+            pred_masks = [pred_masks[i] for i in order]
             self.mask_images += 1
         for c in range(self.num_classes):
             pi, gi = np.where(pred_cls == c)[0], np.where(gt_cls == c)[0]
-            pb, gb = pred_boxes[pi], gt_boxes[gi]
-            self.stats[c].add(len(pi), len(gi), greedy_match(box_iou(pb, gb), self.iou_thr))
+            self.stats[c].add(len(pi), len(gi), greedy_match(box_iou(pred_boxes[pi], gt_boxes[gi]), self.iou_thr))
             if use_mask:
-                miou = mask_iou(pred_masks[pi], gt_masks[gi], pb, gb)
+                miou = mask_iou([pred_masks[i] for i in pi], [gt_masks[j] for j in gi])
                 self.mask_stats[c].add(len(pi), len(gi), greedy_match(miou, self.iou_thr))
 
     def total(self) -> ClassStat:

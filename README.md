@@ -57,10 +57,20 @@ yvl eval --mode pf   --classes carton,bag          --images data/test/images --l
 # 5. 教师模型批量自动标注：输出 YOLO-seg 标签，按置信度分 auto/ 与 review/
 yvl autolabel --mode vp --vpe runs/my_vpe.npz --source data/pool --out data/pool_labeled --low 0.25 --high 0.6 --vis
 
-# 6. 速度
+# 6. 整理训练集（YOLO / COCO / LabelMe 自动识别），按批次切分，金标准为独立 test
+yvl dataset --source data/pool_labeled --exclude /review/ --test-source data/gold --classes sack --out data/ds_v1
+
+# 7. 训练学生模型（Ultralytics YOLO-seg），结束后自动在 test 上评估
+yvl train --data data/ds_v1/data.yaml --model yolo11s-seg.pt --epochs 100 --imgsz 640 --name s_v1
+
+# 8. 教师 vs 学生对比（任何 eval 报告都可以）
+yvl eval --mode yolo --weights runs/train/s_v1/weights/best.pt --data data/ds_v1/data.yaml --split test --report runs/s_v1.json
+yvl compare runs/vp.json runs/train/s_v1/eval_test.json --out runs/compare.md
+
+# 9. 速度
 yvl bench --mode vp --vpe runs/my_vpe.npz --source data/test/images --n 200 --half
 
-# 7. 固化类别后导出部署模型
+# 10. 导出部署模型（vp 先固化类别；yolo 模式导出学生模型）
 yvl export --mode vp --vpe runs/my_vpe.npz --format onnx
 ```
 
@@ -75,17 +85,14 @@ data/pool_labeled/
   classes.txt  data.yaml  summary.json
 ```
 
-复核完成后可直接训练学生模型（`data.yaml` 中 `val` 需改为金标准集）：
-
-```bash
-yolo segment train data=data/pool_labeled/data.yaml model=yolo11s-seg.pt imgsz=640 epochs=100
-```
+复核完成后用 `yvl dataset` 合并为训练集，再 `yvl train`。
 
 金标准集必须人工标注，**不能**用 autolabel 生成，否则评估会偏向教师模型。
 
 ## 验证计划
 
-见 [docs/plan.md](docs/plan.md)。
+- 总体计划：[docs/plan.md](docs/plan.md)
+- 麻袋真实数据验证（数据交付要求、命令、实验矩阵）：[docs/sack-validation.md](docs/sack-validation.md)
 
 ## 目录
 
@@ -95,6 +102,9 @@ src/yoloe_vp_lab/
   runner.py     模型构建、多参考图 VPE 聚合
   annotate.py   OpenCV 框选工具
   autolabel.py  教师模型自动标注与分档
+  dataset.py    多格式标注读取、类别映射、分组切分、去重/泄漏检查
+  train.py      学生模型训练与运行元数据
+  evaluate.py   评估核心与报告对比
   metrics.py    框 / mask 的 P/R/F1 与 mask IoU
   cli.py        yvl 命令行
 configs/prompts/  提示配置

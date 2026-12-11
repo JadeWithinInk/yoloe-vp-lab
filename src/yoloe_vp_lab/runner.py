@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 from .prompts import PromptSet
 
-MODES = ("vp", "text", "pf")
+MODES = ("vp", "text", "pf", "yolo")
 DEFAULT_WEIGHTS = {"vp": "yoloe-11s-seg.pt", "text": "yoloe-11s-seg.pt", "pf": "yoloe-11s-seg-pf.pt"}
 
 
@@ -64,6 +64,12 @@ def prepare(
 ):
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
+    if mode == "yolo":
+        if not weights:
+            raise ValueError("yolo 模式需要 --weights（学生模型 best.pt / onnx / engine）")
+        from ultralytics import YOLO
+
+        return YOLO(weights)
     model = load_yoloe(weights or DEFAULT_WEIGHTS[mode])
     if mode == "vp":
         if vpe:
