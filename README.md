@@ -49,19 +49,39 @@ yvl embed --prompts configs/prompts/my.json --out runs/my_vpe.npz
 # 3. 推理可视化
 yvl predict --mode vp --vpe runs/my_vpe.npz --source data/test/images --save runs/predict_vp
 
-# 4. 精度评估（YOLO 格式标签，类别顺序与 classes 一致）
+# 4. 精度评估（YOLO 标签，类别顺序与 classes 一致；标签为多边形时额外输出 mask P/R/F1 和 mIoU）
 yvl eval --mode vp   --vpe runs/my_vpe.npz        --images data/test/images --labels data/test/labels --report runs/vp.json
 yvl eval --mode text --prompts configs/prompts/my.json --images data/test/images --labels data/test/labels --report runs/text.json
 yvl eval --mode pf   --classes carton,bag          --images data/test/images --labels data/test/labels --report runs/pf.json
 
-# 5. 速度
+# 5. 教师模型批量自动标注：输出 YOLO-seg 标签，按置信度分 auto/ 与 review/
+yvl autolabel --mode vp --vpe runs/my_vpe.npz --source data/pool --out data/pool_labeled --low 0.25 --high 0.6 --vis
+
+# 6. 速度
 yvl bench --mode vp --vpe runs/my_vpe.npz --source data/test/images --n 200 --half
 
-# 6. 固化类别后导出部署模型
+# 7. 固化类别后导出部署模型
 yvl export --mode vp --vpe runs/my_vpe.npz --format onnx
 ```
 
 提示 JSON 格式见 [configs/prompts/example.json](configs/prompts/example.json)，`boxes` 为原图像素坐标 `[x1, y1, x2, y2, class_id]`，图片路径相对 JSON 文件。
+
+## 自动标注输出（Teacher → Student）
+
+```
+data/pool_labeled/
+  auto/{images,labels,vis}/    所有实例置信度 >= --high，可直接训练（建议抽查）
+  review/{images,labels,vis}/  含 [--low, --high) 实例或无检测，送 X-AnyLabeling / CVAT 复核
+  classes.txt  data.yaml  summary.json
+```
+
+复核完成后可直接训练学生模型（`data.yaml` 中 `val` 需改为金标准集）：
+
+```bash
+yolo segment train data=data/pool_labeled/data.yaml model=yolo11s-seg.pt imgsz=640 epochs=100
+```
+
+金标准集必须人工标注，**不能**用 autolabel 生成，否则评估会偏向教师模型。
 
 ## 验证计划
 
@@ -74,7 +94,8 @@ src/yoloe_vp_lab/
   prompts.py    提示 JSON 读写
   runner.py     模型构建、多参考图 VPE 聚合
   annotate.py   OpenCV 框选工具
-  metrics.py    P/R/F1 统计
+  autolabel.py  教师模型自动标注与分档
+  metrics.py    框 / mask 的 P/R/F1 与 mask IoU
   cli.py        yvl 命令行
 configs/prompts/  提示配置
 docs/plan.md      验证计划与结论记录
