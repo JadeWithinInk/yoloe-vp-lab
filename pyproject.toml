@@ -1,0 +1,26 @@
+[project]
+name = "yoloe-vp-lab"
+version = "0.1.0"
+description = "YOLOE + Visual Prompt 方案验证"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics>=8.3.200",
+    "opencv-python>=4.8",
+    "numpy",
+    "clip @ git+https://github.com/ultralytics/CLIP.git",
+]
+
+[project.optional-dependencies]
+export = ["onnx", "onnxslim", "onnxruntime-gpu"]
+dev = ["pytest"]
+
+[project.scripts]
+yvl = "yoloe_vp_lab.cli:main"
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,18 @@
+{
+  "classes": ["carton", "bag"],
+  "references": [
+    {
+      "image": "../../data/ref/ref_001.jpg",
+      "boxes": [
+        [120, 80, 420, 360, 0],
+        [500, 200, 700, 380, 1]
+      ]
+    },
+    {
+      "image": "../../data/ref/ref_002.jpg",
+      "boxes": [
+        [60, 40, 300, 260, 0]
+      ]
+    }
+  ]
+}
