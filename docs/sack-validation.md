@@ -38,9 +38,11 @@ yvl eval --mode vp --vpe runs/sack_vpe.npz --data data/sack_v1/data.yaml --split
 # 学生模型：训练后自动在 test 上评估，报告写入 run 目录
 yvl train --data data/sack_v1/data.yaml --model yolo11s-seg.pt --epochs 100 --imgsz 640 --name sack_v1_s
 yvl train --data data/sack_v1/data.yaml --model yolo11s-seg.pt --epochs 100 --imgsz 1024 --name sack_v1_s_1024
+yvl train --data data/sack_v1/data.yaml --model rfdetr-seg-small --epochs 50 --batch 4 --name sack_v1_rf_s
 
 # 对比
 yvl compare runs/reports/teacher_vp.json runs/train/sack_v1_s/eval_test.json runs/train/sack_v1_s_1024/eval_test.json \
+  runs/train/sack_v1_rf_s/eval_test.json \
   --out runs/reports/sack_v1.md
 ```
 
@@ -54,6 +56,7 @@ yvl compare runs/reports/teacher_vp.json runs/train/sack_v1_s/eval_test.json run
 | E4 分辨率 | imgsz 640 / 1024 | 密集堆叠时边缘与小目标 |
 | E5 自动标注 | 人工标注 vs autolabel + 复核 | 教师标注能否替代人工 |
 | E6 跨现场 | 在 A 现场训练、B 现场测试 | 泛化能力 |
+| E7 学生架构 | yolo11s-seg vs rfdetr-seg-small（再看 m / medium） | 同数据下 mask 质量、密集堆叠的分离能力、延迟、许可 |
 
 每次 `yvl train` 会在 run 目录写 `run_meta.json`（参数、数据集统计、git 版本、GPU）和 `eval_<split>.json`，用于回溯。
 

@@ -21,6 +21,10 @@
 ```bash
 uv venv -p 3.12 && uv pip install -e ".[dev,export]"
 # 国内网络可加：--index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 可选：RF-DETR-Seg 学生模型
+uv pip install -e ".[rfdetr]"
+uv pip install --reinstall-package opencv-python opencv-python   # rfdetr 会带入 headless 版 OpenCV，覆盖后 annotate 窗口不可用
 ```
 
 权重（`yoloe-*.pt`、text 模式用的 MobileCLIP）会下载到当前目录，建议在 `weights/` 下运行命令（已 gitignore）。
@@ -60,12 +64,13 @@ yvl autolabel --mode vp --vpe runs/my_vpe.npz --source data/pool --out data/pool
 # 6. 整理训练集（YOLO / COCO / LabelMe 自动识别），按批次切分，金标准为独立 test
 yvl dataset --source data/pool_labeled --exclude /review/ --test-source data/gold --classes sack --out data/ds_v1
 
-# 7. 训练学生模型（Ultralytics YOLO-seg），结束后自动在 test 上评估
-yvl train --data data/ds_v1/data.yaml --model yolo11s-seg.pt --epochs 100 --imgsz 640 --name s_v1
+# 7. 训练学生模型，结束后自动在 test 上评估
+yvl train --data data/ds_v1/data.yaml --model yolo11s-seg.pt   --epochs 100 --name yolo_s_v1
+yvl train --data data/ds_v1/data.yaml --model rfdetr-seg-small --epochs 50 --batch 4 --name rf_s_v1
 
 # 8. 教师 vs 学生对比（任何 eval 报告都可以）
-yvl eval --mode yolo --weights runs/train/s_v1/weights/best.pt --data data/ds_v1/data.yaml --split test --report runs/s_v1.json
-yvl compare runs/vp.json runs/train/s_v1/eval_test.json --out runs/compare.md
+yvl eval --mode rfdetr --weights runs/train/rf_s_v1/checkpoint_best_total.pth --data data/ds_v1/data.yaml --split test
+yvl compare runs/vp.json runs/train/yolo_s_v1/eval_test.json runs/train/rf_s_v1/eval_test.json --out runs/compare.md
 
 # 9. 速度
 yvl bench --mode vp --vpe runs/my_vpe.npz --source data/test/images --n 200 --half
@@ -86,6 +91,18 @@ data/pool_labeled/
 ```
 
 复核完成后用 `yvl dataset` 合并为训练集，再 `yvl train`。
+
+## 学生模型
+
+| `--model` | 框架 | 许可 | 说明 |
+|---|---|---|---|
+| `yolo11{n,s,m,l,x}-seg.pt` | Ultralytics | AGPL-3.0 | 默认 imgsz 640；`--set` 透传 Ultralytics 训练参数 |
+| `rfdetr-seg-{nano,small,medium,large}` | RF-DETR 1.13 | Apache-2.0 | 默认用各尺寸原生分辨率（312/384/432/504），`--imgsz` 会取整到 24 的倍数；`--batch` 为单卡 batch，自动梯度累积到等效 16；`--set` 透传 RF-DETR `TrainConfig` 参数 |
+
+- 两者读取同一份 `yvl dataset` 输出，评估走同一套 `yvl eval`，指标可直接比较。
+- RF-DETR 推理按训练分辨率进行，`--imgsz` 对其推理无效；`bench` 计时使用 `inference(compile=True)` 优化后的预测器。
+- RF-DETR-Seg XLarge / 2XLarge 未接入：许可与 nano~large 不同，需要单独确认。
+- RF-DETR 暂不支持 `--resume`。
 
 金标准集必须人工标注，**不能**用 autolabel 生成，否则评估会偏向教师模型。
 

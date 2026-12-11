@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 export = ["onnx", "onnxslim", "onnxruntime-gpu"]
+rfdetr = ["rfdetr[train]>=1.13,<1.14"]
 dev = ["pytest"]
 
 [project.scripts]

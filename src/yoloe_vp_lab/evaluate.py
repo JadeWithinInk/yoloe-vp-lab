@@ -146,6 +146,17 @@ def save_report(rep: dict, path: str | Path) -> None:
     path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def weights_label(w) -> str:
+    if not w:
+        return "-"
+    p = Path(str(w))
+    if p.name in ("best.pt", "last.pt") and p.parent.name == "weights":
+        return f"{p.parent.parent.name}/{p.name}"
+    if p.suffix == ".pth":
+        return f"{p.parent.name}/{p.name}"
+    return p.name
+
+
 def compare(reports: list[Path]) -> str:
     lines = ["| 报告 | 模式 | 权重 | 图片 | boxP | boxR | boxF1 | mskP | mskR | mskF1 | mIoU | 延迟ms |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -154,7 +165,8 @@ def compare(reports: list[Path]) -> str:
         a = next(x for x in r["per_class"] if x["cls"] == "ALL")
         m = a.get("mask")
         ms = [f"{m[k]:.3f}" for k in ("precision", "recall", "f1", "mean_iou")] if m else ["-"] * 4
-        lines.append(f"| {Path(p).stem} | {r.get('mode', '-')} | {Path(str(r.get('weights') or '-')).name} | "
+        label = f"{Path(p).parent.name}/{Path(p).stem}" if Path(p).stem.startswith("eval_") else Path(p).stem
+        lines.append(f"| {label} | {r.get('mode', '-')} | {weights_label(r.get('weights'))} | "
                      f"{r['images']} | {a['precision']:.3f} | {a['recall']:.3f} | {a['f1']:.3f} | "
                      + " | ".join(ms) + f" | {r['latency_ms_mean']:.1f} |")
     return "\n".join(lines)

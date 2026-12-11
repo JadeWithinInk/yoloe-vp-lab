@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 from .prompts import PromptSet
 
-MODES = ("vp", "text", "pf", "yolo")
+MODES = ("vp", "text", "pf", "yolo", "rfdetr")
 DEFAULT_WEIGHTS = {"vp": "yoloe-11s-seg.pt", "text": "yoloe-11s-seg.pt", "pf": "yoloe-11s-seg-pf.pt"}
 
 
@@ -64,6 +64,12 @@ def prepare(
 ):
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
+    if mode == "rfdetr":
+        if not weights:
+            raise ValueError("rfdetr 模式需要 --weights（训练输出的 checkpoint_best_total.pth）")
+        from .rfdetr_backend import RFDETRModel
+
+        return RFDETRModel(weights, device)
     if mode == "yolo":
         if not weights:
             raise ValueError("yolo 模式需要 --weights（学生模型 best.pt / onnx / engine）")

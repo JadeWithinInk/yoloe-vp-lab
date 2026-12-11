@@ -9,8 +9,8 @@ import numpy as np
 
 
 def _add_model_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--mode", choices=["vp", "text", "pf", "yolo"], default="vp",
-                   help="vp/text/pf 为 YOLOE 教师模型，yolo 为训练好的学生模型（需 --weights）")
+    p.add_argument("--mode", choices=["vp", "text", "pf", "yolo", "rfdetr"], default="vp",
+                   help="vp/text/pf 为 YOLOE 教师模型；yolo / rfdetr 为训练好的学生模型（需 --weights）")
     p.add_argument("--weights", help="默认 vp/text: yoloe-11s-seg.pt, pf: yoloe-11s-seg-pf.pt")
     p.add_argument("--prompts", help="视觉提示 JSON（vp 模式），text 模式下取其中的类别名")
     p.add_argument("--vpe", help="已保存的视觉提示嵌入 .npz（vp 模式）")
@@ -230,11 +230,14 @@ def cmd_train(a) -> None:
     from .runner import prepare
     from .train import parse_overrides, train_student
 
+    from .rfdetr_backend import is_rfdetr
+
+    arch = "rfdetr" if is_rfdetr(a.model) else "yolo"
+    imgsz = a.imgsz or (None if arch == "rfdetr" else 640)
     batch = int(a.batch) if float(a.batch).is_integer() else a.batch
-    run_dir = train_student(a.data, a.model, a.project, a.name, a.epochs, a.imgsz, batch, a.patience, a.seed,
-                            a.device, a.resume, parse_overrides(a.set))
-    best = run_dir / "weights" / "best.pt"
-    print(f"训练完成: {run_dir}")
+    run_dir, best = train_student(a.data, a.model, a.project, a.name, a.epochs, imgsz, batch, a.patience, a.seed,
+                                  a.device, a.resume, parse_overrides(a.set))
+    print(f"训练完成: {run_dir}  权重: {best}")
     if a.no_eval:
         return
     import yaml
@@ -244,12 +247,12 @@ def cmd_train(a) -> None:
     if split == "val":
         print("⚠ 在 val 上评估：val 参与了最优权重选择，结果偏乐观；正式结论请用独立测试集")
     images, labels, names = resolve_split(a.data, split)
-    model = prepare("yolo", str(best))
-    kw = dict(imgsz=a.imgsz, conf=a.conf, iou=0.7, verbose=False)
+    model = prepare(arch, str(best), device=a.device)
+    kw = dict(imgsz=imgsz or 640, conf=a.conf, iou=0.7, verbose=False)
     if a.device:
         kw["device"] = a.device
     rep = evaluate(model, images, labels, names, kw, a.iou_thr)
-    rep = dict(mode="yolo", weights=str(best), conf=a.conf, split=split, images_dir=str(images), **rep)
+    rep = dict(mode=arch, weights=str(best), conf=a.conf, split=split, images_dir=str(images), **rep)
     print_report(rep)
     save_report(rep, run_dir / f"eval_{split}.json")
     print(f"report -> {run_dir / f'eval_{split}.json'}")
@@ -271,6 +274,9 @@ def cmd_bench(a) -> None:
     from .runner import list_images
 
     model = _prepare(a)
+    if a.mode == "rfdetr":
+        model.optimize(half=a.half)
+        print("RF-DETR 使用 inference(compile=True) 优化后的预测器计时")
     imgs = [cv2.imread(str(p)) for p in list_images(a.source)[: a.n]]
     kw = _pred_kwargs(a)
     for im in imgs[: a.warmup] or imgs[:1]:
@@ -356,12 +362,14 @@ def main(argv=None) -> None:
     p.add_argument("--copy", action="store_true", help="复制图片（默认软链接）")
     p.set_defaults(func=cmd_dataset)
 
-    p = sub.add_parser("train", help="训练学生模型（Ultralytics YOLO-seg），训练后自动在测试集上评估")
+    p = sub.add_parser("train", help="训练学生模型（YOLO-seg / RF-DETR-Seg），训练后自动在测试集上评估")
     p.add_argument("--data", required=True, help="dataset 生成的 data.yaml")
-    p.add_argument("--model", default="yolo11s-seg.pt", help="预训练权重或模型 yaml；--resume 时为 last.pt")
+    p.add_argument("--model", default="yolo11s-seg.pt",
+                   help="YOLO: yolo11s-seg.pt 等权重或 yaml（--resume 时为 last.pt）；"
+                        "RF-DETR: rfdetr-seg-nano/small/medium/large 或已有 .pth")
     p.add_argument("--epochs", type=int, default=100)
-    p.add_argument("--imgsz", type=int, default=640)
-    p.add_argument("--batch", type=float, default=16, help="-1 为自动按显存选择")
+    p.add_argument("--imgsz", type=int, default=None, help="默认 YOLO 640，RF-DETR 用各尺寸原生分辨率")
+    p.add_argument("--batch", type=float, default=16, help="YOLO: -1 为自动；RF-DETR: 单卡 batch，梯度累积到等效 16")
     p.add_argument("--patience", type=int, default=30)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None)
